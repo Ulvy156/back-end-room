@@ -127,7 +127,7 @@ export class AuthService {
     user: Pick<User, 'isLocked' | 'isVerified' | 'role' | 'hasPassword'>,
     options: {
       checkVerified: boolean; // email login only — Telegram/Google accounts are pre-verified
-      checkRole: boolean; // false for a brand-new Telegram/Google sign-up, which needs a token to reach select-role in the first place
+      checkRole: boolean; // true for TG/GG (new accounts default to USER; legacy null-role still 403s to select-role)
       checkPassword: boolean; // email login only — Telegram/Google users can stay password-less indefinitely
     },
   ) {
@@ -543,7 +543,9 @@ export class AuthService {
           telegramId: String(data.id),
           password: await hashingPassword(randomUUID()),
           hasPassword: false,
-          role: null,
+          // Default Tenant — matches product terms; landlord switch is a
+          // separate later flow. Skips the post-login role-select page.
+          role: UserRole.USER,
           isVerified: true,
         },
       });
@@ -561,14 +563,12 @@ export class AuthService {
       }
     }
 
-    // Returning user who never finished role selection last time — block here
-    // (same as email login) so the frontend knows to send them back to it.
-    // New sign-ups are exempt: role is always null right after auto-register,
-    // and they need the token issued below to reach the (authenticated)
-    // select-role endpoint in the first place.
+    // Legacy accounts that never finished role selection still have role null
+    // and must be sent back to select-role. New Telegram sign-ups get USER
+    // at create time, so they pass this gate and land in the app immediately.
     this.assertLoginEligible(user, {
       checkVerified: false,
-      checkRole: !isNewUser,
+      checkRole: true,
       checkPassword: false,
     });
 
@@ -789,10 +789,13 @@ export class AuthService {
           email: googleUser.email,
           name: googleUser.name,
           imgUrl,
-          // Random hash — Google users have no usable password until they set one via select-role
+          // Random hash — Google users have no usable password until they set
+          // one later (change-password / select-role). Not required to use the app.
           password: await hashingPassword(randomUUID()),
           hasPassword: false,
-          role: null,
+          // Default Tenant — matches product terms; landlord switch is a
+          // separate later flow. Skips the post-login role-select page.
+          role: UserRole.USER,
           isVerified: true,
         },
       });
@@ -817,14 +820,12 @@ export class AuthService {
       });
     }
 
-    // Returning user who never finished role selection last time — block here
-    // (same as email login) so the frontend knows to send them back to it.
-    // New sign-ups are exempt: role is always null right after auto-register,
-    // and they need the token issued below to reach the (authenticated)
-    // select-role endpoint in the first place.
+    // Legacy accounts that never finished role selection still have role null
+    // and must be sent back to select-role. New Google sign-ups get USER at
+    // create time, so they pass this gate and land in the app immediately.
     this.assertLoginEligible(user, {
       checkVerified: false,
-      checkRole: !isNewUser,
+      checkRole: true,
       checkPassword: false,
     });
 

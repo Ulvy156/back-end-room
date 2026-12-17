@@ -20,8 +20,8 @@ Refresh tokens are stored in the `RefreshToken` table keyed by a UUID `jti`. Log
 **Login flows**
 
 - Email: `POST /auth/login` — validates credentials (email or phone number + password), checks `isVerified`, `isLocked`, `role !== null` (403 `role_not_selected`), and `hasPassword` (403 `password_not_set`), issues both tokens. Note: `POST /auth/verify-account` (right after registration) issues tokens directly and does **not** go through this gate, so a freshly-verified `role: null` user gets one token to reach `select-role` with — but if they don't use it and come back later, `POST /auth/login` will 403 them indefinitely (no other way for an email account to get a fresh token). This only matters if `RegisterDto.role` was omitted at registration.
-- Telegram: `POST /auth/telegram-login` — verifies the HMAC-SHA256 hash from the Telegram widget, rejects `auth_date` older than 24 hours, looks up the user via `Phone` table (`type = TELEGRAM`). If no match, auto-registers a new account with `role: null`, `email: null` (pre-verified). Issues both tokens; response includes `is_new_user`.
-- Google: `GET /auth/google` redirects to Google's consent screen; `GET /auth/google/callback` looks up the user by email, auto-registers a new account with `role: null` if none exists (or marks an existing unverified account as verified), issues both tokens, and redirects to `${FRONT_END_URL}/auth/callback?token=<accessToken>&is_new_user=<bool>` (refresh token set as cookie).
+- Telegram: `POST /auth/telegram-login` — verifies the HMAC-SHA256 hash from the Telegram widget, rejects `auth_date` older than 24 hours, looks up the user by `User.telegramId`. If no match, auto-registers a new account with `role: USER`, `email: null`, `hasPassword: false` (pre-verified). Issues both tokens; response includes `is_new_user`. New sign-ups skip role-select; legacy `role: null` accounts still get 403 `role_not_selected`.
+- Google: `GET /auth/google` redirects to Google's consent screen; `GET /auth/google/callback` looks up the user by email, auto-registers a new account with `role: USER`, `hasPassword: false` if none exists (or marks an existing unverified account as verified), issues both tokens as cookies, and redirects to `${FRONT_END_URL}/auth/callback?is_new_user=<bool>`. New sign-ups skip role-select; legacy `role: null` accounts still redirect with `error=role_not_selected`.
 
 **Nullable identity fields**
 
@@ -44,17 +44,16 @@ sequenceDiagram
     TG-->>FE: window.opener.postMessage -> onTelegramAuth(user)
     FE->>BE: POST /auth/telegram-login (widget payload)
     BE->>BE: Verify HMAC-SHA256 hash, reject auth_date > 24h
-    BE->>BE: Look up Phone (type=TELEGRAM, phoneNumber=id)
-    alt phone match found
-        BE->>BE: Use linked user
+    BE->>BE: Look up User by telegramId
+    alt match found
+        BE->>BE: Use existing user
     else no match
-        BE->>BE: Auto-register role=null, email=null, isVerified=true
+        BE->>BE: Auto-register role=USER, email=null, isVerified=true
     end
-    BE-->>FE: 200 { accessToken, user_id, is_new_user } + refresh_token cookie
-    alt is_new_user
+    BE-->>FE: 200 { accessToken, user_id, is_new_user, user } + cookies
+    alt role is null (legacy incomplete)
         FE->>User: Navigate to /auth/role-select
-    else returning user
-        FE->>BE: Fetch profile with accessToken
+    else has role
         FE->>User: Navigate to role-based home
     end
 ```
@@ -77,30 +76,30 @@ sequenceDiagram
     G->>BE: GET /auth/google/callback
     BE->>BE: Look up user by email
     alt no match
-        BE->>BE: Auto-register role=null
+        BE->>BE: Auto-register role=USER, hasPassword=false
     else match, unverified
         BE->>BE: Mark existing account verified
     end
-    BE-->>FE: Redirect to /auth/callback?token=...&is_new_user=... + refresh_token cookie
-    alt is_new_user
+    BE-->>FE: Redirect to /auth/callback?is_new_user=... + auth cookies
+    alt role is null (legacy incomplete)
         FE->>User: Navigate to /auth/role-select
-    else returning user
-        FE->>BE: Fetch profile with token
+    else has role
+        FE->>BE: Fetch profile
         FE->>User: Navigate to role-based home
     end
 ```
 
 **Role selection**
 
-`User.role` is nullable and has no default — a new account (email register with `role` omitted, or an auto-registered Telegram/Google sign-up) has `role: null` until explicitly set. `RolesGuard` treats `null` as matching no role. `POST /auth/login` (email/password) additionally rejects `role: null` outright with 403 (see above) — Telegram/Telegram-login and Google callback do not, since they're the bootstrap path for brand-new accounts.
+`User.role` is nullable. Email register may omit `role` (stays `null` until select-role). **New Telegram/Google sign-ups default to `USER` (Tenant)** at create time and do not go through role-select. Legacy Telegram/Google accounts that still have `role: null` (created before that default) are rejected on login with 403 `role_not_selected` and must finish select-role. `RolesGuard` treats `null` as matching no role. `POST /auth/login` (email/password) also rejects `role: null` with 403.
 
-`PATCH /auth/select-role` — authenticated; onboarding-only, for accounts still missing `role` and/or a password. Rejects with `select_role_already_completed` if the account already has both (use `POST /auth/change-password` for those). `password` is always required in the body, `role` is optional:
+`PATCH /auth/select-role` — authenticated; onboarding for accounts still missing `role` and/or a password (email registrants who omitted role, and legacy null-role social accounts). Rejects with `select_role_already_completed` if the account already has both (use `POST /auth/change-password` for those). `password` is always required in the body, `role` is optional:
 - `password` — always overwrites `user.password` and sets `hasPassword: true`, regardless of its previous value. This is the one endpoint that lets a passwordless Telegram/Google account set a real password; for an email registrant who already has one (but is still missing `role`) it re-hashes the same/new password without a current-password check.
 - `role` — only settable while `user.role` is still `null` (throws `role_already_set` otherwise). Must be `USER` or `LANDLORD`.
 
 Every caller must send a password on this call, including email/password registrants who already have one but are only setting `role`. See `select-role.dto.ts`.
 
-> **Frontend**: the request body contract changed — `password` is no longer optional. Any screen that calls `PATCH /auth/select-role` must always collect and send a password, even when only updating `role`.
+> **Frontend**: the request body contract changed — `password` is no longer optional. Any screen that calls `PATCH /auth/select-role` must always collect and send a password, even when only updating `role`. New Telegram/Google sign-ups should go straight to role-based home (`is_new_user` no longer implies role-select).
 
 **Token refresh**
 
