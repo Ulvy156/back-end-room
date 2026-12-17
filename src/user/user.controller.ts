@@ -110,6 +110,20 @@ export class UserController {
     return this.userService.cancelAccountDeletion(req.user.id);
   }
 
+
+  // [USER] Request upgrade to LANDLORD (admin-approved, one-way after approval)
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @Patch('/me/landlord-request')
+  requestLandlordRole(@Req() req: AuthenticatedRequest) {
+    return this.userService.requestLandlordRole(req.user.id);
+  }
+
+  // [USER] Cancel a pending landlord role request
+  @Delete('/me/landlord-request')
+  cancelLandlordRoleRequest(@Req() req: AuthenticatedRequest) {
+    return this.userService.cancelLandlordRoleRequest(req.user.id);
+  }
+
   @Public()
   @Get('/is-email-exist')
   isEmailExist(@Query() { email }: IsEmailExistDto) {
@@ -146,6 +160,14 @@ export class UserController {
   @Get('/deletion-requests')
   findDeletionRequests(@Query() filter: FindUsersDto) {
     return this.userService.findDeletionRequests(filter);
+  }
+
+
+  // [ADMIN] Review queue for landlord role upgrades — must stay above ':id'.
+  @Roles(UserRole.ADMIN)
+  @Get('/landlord-requests')
+  findLandlordRequests(@Query() filter: FindUsersDto) {
+    return this.userService.findLandlordRequests(filter);
   }
 
   @Roles(UserRole.ADMIN)
@@ -190,6 +212,21 @@ export class UserController {
   @Patch('/approve-deletion/:id')
   approveAccountDeletion(@Param('id') id: string) {
     return this.userService.approveAccountDeletion(id);
+  }
+
+
+  // [ADMIN] Approve a pending landlord role request — sets role to LANDLORD.
+  @Roles(UserRole.ADMIN)
+  @Patch('/approve-landlord/:id')
+  approveLandlordRole(@Param('id') id: string) {
+    return this.userService.approveLandlordRole(id);
+  }
+
+  // [ADMIN] Reject a pending landlord role request — user stays USER.
+  @Roles(UserRole.ADMIN)
+  @Patch('/reject-landlord/:id')
+  rejectLandlordRole(@Param('id') id: string) {
+    return this.userService.rejectLandlordRole(id);
   }
 
   // [ADMIN] Force-delete a user immediately — cascades to owned properties,

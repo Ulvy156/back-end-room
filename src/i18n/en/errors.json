@@ -16,7 +16,8 @@
     "role_already_set": "A role is already set for this account",
     "select_role_already_completed": "This account already has a role and password set. Use change-password to update your password.",
     "role_not_selected": "Please select a role before logging in",
-    "password_not_set": "This account has no password set. Please sign in with Telegram or Google, or complete your account setup"
+    "password_not_set": "This account has no password set. Please sign in with Telegram or Google, or complete your account setup",
+    "landlord_self_assign_forbidden": "You cannot select landlord here. Request the upgrade from your profile after signing in."
   },
   "property": {
     "not_found": "Property not found",
@@ -57,6 +58,9 @@
     "not_found": "User not found",
     "deletion_already_requested": "Account deletion has already been requested",
     "no_deletion_pending": "No pending deletion request",
-    "password_required_for_deletion": "This account has no password set. Password-based account deletion isn't available yet for Google/Telegram-only accounts — please contact support."
+    "password_required_for_deletion": "This account has no password set. Password-based account deletion isn't available yet for Google/Telegram-only accounts — please contact support.",
+    "landlord_request_not_allowed": "Only tenant accounts can request to become a landlord",
+    "landlord_request_already_pending": "A landlord role request is already pending",
+    "no_landlord_request_pending": "No pending landlord role request"
   }
 }

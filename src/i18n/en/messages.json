@@ -8,10 +8,14 @@
     "account_created": "Account created. Please check your email for the OTP to verify your account."
   },
   "user": {
-    "deletion_requested": "Account deletion requested. You can cancel this request at any time during the next 30 days. An admin may review and approve the request, which will immediately and permanently delete your account and data."
+    "deletion_requested": "Account deletion requested. You can cancel this request at any time during the next 30 days. An admin may review and approve the request, which will immediately and permanently delete your account and data.",
+    "landlord_requested": "Landlord role request submitted. An admin will review it. This upgrade is one-time and cannot be reversed after approval.",
+    "landlord_request_cancelled": "Landlord role request cancelled"
   },
   "admin": {
     "deletion_approved": "Account and all associated data permanently deleted.",
-    "user_deleted": "User and all associated data permanently deleted."
+    "user_deleted": "User and all associated data permanently deleted.",
+    "landlord_approved": "User upgraded to landlord",
+    "landlord_rejected": "Landlord role request rejected"
   }
 }

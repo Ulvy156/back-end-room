@@ -46,6 +46,7 @@ const USER_SELF_FIELDS = {
   hasPassword: true,
   deletionRequestedAt: true,
   deletionScheduledFor: true,
+  landlordRequestedAt: true,
 } as const;
 
 // What an admin needs to triage a pending deletion request — deliberately
@@ -60,6 +61,16 @@ const DELETION_REQUEST_FIELDS = {
   createdAt: true,
   deletionRequestedAt: true,
   deletionScheduledFor: true,
+} as const;
+
+const LANDLORD_REQUEST_FIELDS = {
+  id: true,
+  name: true,
+  email: true,
+  role: true,
+  imgUrl: true,
+  createdAt: true,
+  landlordRequestedAt: true,
 } as const;
 
 @Injectable()
@@ -158,6 +169,41 @@ export class UserService {
         skip,
         take: limit,
         orderBy: { deletionRequestedAt: 'asc' },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return {
+      items,
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  // [ADMIN] Users with a pending landlord role upgrade request, oldest first.
+  async findLandlordRequests(filter: FindUsersDto) {
+    const { search, page = 1, limit = 20 } = filter;
+    const skip = (page - 1) * limit;
+
+    const where = {
+      landlordRequestedAt: { not: null },
+      role: UserRole.USER,
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' as const } },
+              { email: { contains: search, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        select: LANDLORD_REQUEST_FIELDS,
+        skip,
+        take: limit,
+        orderBy: { landlordRequestedAt: 'asc' },
       }),
       this.prisma.user.count({ where }),
     ]);
@@ -617,4 +663,130 @@ export class UserService {
 
     return { message: this.translation.t('messages.admin.deletion_approved') };
   }
+  // [USER] Request upgrade to LANDLORD — admin must approve; one-way after approval.
+  async requestLandlordRole(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+    });
+
+    if (user.role !== UserRole.USER) {
+      throw new BadRequestException(
+        this.translation.t('errors.user.landlord_request_not_allowed'),
+      );
+    }
+
+    const landlordRequestedAt = new Date();
+
+    try {
+      const result = await this.prisma.user.updateMany({
+        where: { id: userId, role: UserRole.USER, landlordRequestedAt: null },
+        data: { landlordRequestedAt },
+      });
+      if (result.count === 0) {
+        throw new BadRequestException(
+          this.translation.t('errors.user.landlord_request_already_pending'),
+        );
+      }
+
+      const updated = await this.prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: USER_SELF_FIELDS,
+      });
+
+      return {
+        ...updated,
+        message: this.translation.t('messages.user.landlord_requested'),
+      };
+    } catch (error) {
+      prismaError(error);
+    }
+  }
+
+  // [USER] Cancel a pending landlord role request.
+  async cancelLandlordRoleRequest(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { landlordRequestedAt: true },
+    });
+
+    if (!user.landlordRequestedAt) {
+      throw new BadRequestException(
+        this.translation.t('errors.user.no_landlord_request_pending'),
+      );
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { landlordRequestedAt: null },
+      select: USER_SELF_FIELDS,
+    });
+
+    return {
+      ...updated,
+      message: this.translation.t('messages.user.landlord_request_cancelled'),
+    };
+  }
+
+  // [ADMIN] Approve pending landlord request — sets role LANDLORD (one-way for the user).
+  async approveLandlordRole(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException(this.translation.t('errors.user.not_found'));
+    }
+    if (!user.landlordRequestedAt) {
+      throw new BadRequestException(
+        this.translation.t('errors.user.no_landlord_request_pending'),
+      );
+    }
+    if (user.role !== UserRole.USER) {
+      throw new BadRequestException(
+        this.translation.t('errors.user.landlord_request_not_allowed'),
+      );
+    }
+
+    const result = await this.prisma.user.updateMany({
+      where: {
+        id: userId,
+        role: UserRole.USER,
+        landlordRequestedAt: { not: null },
+      },
+      data: {
+        role: UserRole.LANDLORD,
+        landlordRequestedAt: null,
+      },
+    });
+    if (result.count === 0) {
+      throw new BadRequestException(
+        this.translation.t('errors.user.no_landlord_request_pending'),
+      );
+    }
+
+    return { message: this.translation.t('messages.admin.landlord_approved') };
+  }
+
+  // [ADMIN] Reject pending landlord request — user stays USER and may request again.
+  async rejectLandlordRole(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException(this.translation.t('errors.user.not_found'));
+    }
+    if (!user.landlordRequestedAt) {
+      throw new BadRequestException(
+        this.translation.t('errors.user.no_landlord_request_pending'),
+      );
+    }
+
+    const result = await this.prisma.user.updateMany({
+      where: { id: userId, landlordRequestedAt: { not: null } },
+      data: { landlordRequestedAt: null },
+    });
+    if (result.count === 0) {
+      throw new BadRequestException(
+        this.translation.t('errors.user.no_landlord_request_pending'),
+      );
+    }
+
+    return { message: this.translation.t('messages.admin.landlord_rejected') };
+  }
+
 }

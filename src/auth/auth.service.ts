@@ -196,7 +196,8 @@ export class AuthService {
           name: dto.name,
           email: dto.email,
           password: await hashingPassword(dto.password),
-          role: dto.role ?? null,
+          // All self-service registrations start as USER; landlord requires admin approval.
+          role: UserRole.USER,
           isVerified: false,
           ...(dto.phone
             ? {
@@ -692,12 +693,20 @@ export class AuthService {
     });
 
     // This endpoint only exists to finish onboarding a user missing role
-    // and/or password (Telegram/Google sign-ups, email registrants who
-    // omitted role). A fully set-up account must use change-password instead.
+    // and/or password (legacy null-role accounts). A fully set-up account
+    // must use change-password instead. Landlord self-assign is not allowed —
+    // becoming LANDLORD goes through the admin-approved landlord-request flow.
     if (user.role !== null && user.hasPassword) {
       this.badRequestWithCode(
         'select_role_already_completed',
         'select_role_already_completed',
+      );
+    }
+
+    if (dto.role !== undefined && dto.role !== UserRole.USER) {
+      this.badRequestWithCode(
+        'landlord_self_assign_forbidden',
+        'landlord_self_assign_forbidden',
       );
     }
 
@@ -709,11 +718,10 @@ export class AuthService {
       hasPassword: true,
     };
 
-    if (dto.role !== undefined) {
-      if (user.role !== null) {
-        this.badRequestWithCode('role_already_set', 'role_already_set');
-      }
-      data.role = dto.role;
+    if (user.role === null) {
+      data.role = UserRole.USER;
+    } else if (dto.role !== undefined) {
+      this.badRequestWithCode('role_already_set', 'role_already_set');
     }
 
     await this.prisma.user.update({ where: { id: userId }, data });

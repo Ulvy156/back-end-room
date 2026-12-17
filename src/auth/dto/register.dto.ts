@@ -1,13 +1,11 @@
 import {
   IsEmail,
-  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsStrongPassword,
   Matches,
 } from 'class-validator';
-import { UserRole } from 'prisma/generated/enums';
 
 export class RegisterDto {
   @IsString()
@@ -19,11 +17,6 @@ export class RegisterDto {
 
   @IsStrongPassword()
   password: string;
-
-  // Users cannot self-assign ADMIN — only USER or LANDLORD allowed
-  @IsOptional()
-  @IsIn([UserRole.USER, UserRole.LANDLORD])
-  role?: UserRole;
 
   @IsOptional()
   @IsString()
